@@ -378,6 +378,24 @@ interface host {
   cache-set: func(key: string, value: list<u8>);
 }
 
+/// Optional host imports for scoped, TLS-only WebSocket client connections.
+interface websocket {
+  variant message {
+    text(string),
+    binary(list<u8>),
+  }
+  variant receive-result {
+    data(message),
+    timed-out,
+    closed,
+  }
+
+  open: func(url: string, headers: list<tuple<string, string>>) -> result<u64, string>;
+  send: func(connection: u64, data: message) -> result<_, string>;
+  receive: func(connection: u64, timeout-ms: u32) -> result<receive-result, string>;
+  close: func(connection: u64) -> result<_, string>;
+}
+
 interface source-api {
   use types.{
     release,
@@ -475,6 +493,7 @@ world tracker-module {
 /// Служебный world только с host-импортами — для построения Linker хоста.
 world host-imports {
   import host;
+  import websocket;
 }
 
 /// Optional presentation hints.

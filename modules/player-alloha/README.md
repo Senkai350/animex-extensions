@@ -1,9 +1,12 @@
 # Alloha
 
-Reusable player for `alloha.embed.v1`. See [provider embed contract](../../docs/contracts/provider-embed.md).
+Reusable player for `alloha.embed.v1`. See the [provider embed contract](https://github.com/Senkai350/animex/blob/master/docs/contracts/provider-embed.md).
 
-Returns the official Alloha iframe at `https://alloha.yani.tv/` after
-validating the exact host, the exact `/` path and the required
-`token_movie`, `translation`, `season`, `episode`, `token` parameters.
-HTTPS only, no credentials, no non-default ports, no native capabilities;
-tokens stay inside the transient playback payload.
+Requires AniMex 0.1.1 or later. Resolves the validated episode and dub to
+native HLS over HTTPS. The module reads the current player bundle, opens a
+provider WebSocket session and supplies the CDN headers through AniMex's
+media proxy. Qualities come from the provider's response.
+
+Playback credentials are used in memory. The module closes the previous
+connection when playback resolves a replacement, and AniMex closes connections
+when the module unloads.

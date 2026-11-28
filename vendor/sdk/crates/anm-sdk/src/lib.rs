@@ -12,6 +12,7 @@ pub mod protocol;
 mod release;
 
 pub use bindings::animex::module::host;
+pub use bindings::animex::module::websocket;
 pub use cache::{cache_get, cache_set, data_cache_get, force_refresh};
 pub use http::{ensure_success, get, get_json, http_request, post_json, HttpRequest, HttpResponse};
 

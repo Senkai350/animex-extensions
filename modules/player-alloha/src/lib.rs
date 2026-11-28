@@ -1,23 +1,23 @@
 //! Alloha player module (`org.alloha.player`).
 //!
-//! Implements `alloha.embed.v1` for the official Alloha iframe at
-//! `https://alloha.yani.tv/` with the `token_movie`, `translation`,
-//! `season`, `episode` and `token` parameters. The exact URL is validated
-//! (HTTPS, exact host, exact `/` path, no credentials, no non-default
-//! port; every required parameter present exactly once and never blank)
-//! and returned as an iframe stream. Parameter values stay opaque: they
-//! are never inspected, printed, cached or logged.
+//! Resolves native HLS from a validated `alloha.embed.v1` episode and dub.
 
 wit_bindgen::generate!({ path: "../../vendor/sdk/wit", world: "player-module" });
+mod authorization;
 #[path = "../../player-embed-common/mod.rs"]
 mod common;
-use animex::module::types::{Dub, PlayerCapabilities, StreamData, StreamIframe};
+mod iframe;
+mod resolve;
+mod session;
+
+use animex::module::types::{Dub, PlayerCapabilities, StreamData};
 use exports::animex::module::player_api::Guest;
+use url::Url;
 
 const HOST: &str = "alloha.yani.tv";
 const REQUIRED_PARAMS: &[&str] = &["token_movie", "translation", "season", "episode", "token"];
 
-fn stream(url: &str) -> Result<StreamData, String> {
+fn embed_url(url: &str) -> Result<Url, String> {
     let url = common::https_url(url)?;
     if url.host_str() != Some(HOST) {
         // Never echo the raw host or path in errors.
@@ -46,9 +46,7 @@ fn stream(url: &str) -> Result<StreamData, String> {
             return Err(format!("alloha: missing '{required}' parameter"));
         }
     }
-    Ok(StreamData::Iframe(StreamIframe {
-        url: url.to_string(),
-    }))
+    Ok(url)
 }
 
 struct Component;
@@ -78,11 +76,15 @@ impl Guest for Component {
     fn get_link(
         payload: String,
         dub_id: String,
-        _quality: Option<String>,
+        quality: Option<String>,
     ) -> Result<StreamData, String> {
         let payload = common::parse(&payload)?;
         let variant = common::selected(&payload, &dub_id)?;
-        stream(&variant.url)
+        resolve::stream(
+            &embed_url(&variant.url)?,
+            payload.referer.as_deref(),
+            quality.as_deref(),
+        )
     }
 }
 export!(Component);
@@ -106,14 +108,10 @@ mod tests {
     }
 
     #[test]
-    fn link_returns_the_official_iframe_exactly() {
-        match Component::get_link(PAYLOAD.into(), "Субтитры".into(), None).unwrap() {
-            StreamData::Iframe(value) => assert_eq!(
-                value.url,
-                "https://alloha.yani.tv/?token_movie=00000000000000000000000000000000&translation=341&season=1&episode=2&token=111111111111111111111111111111&hidden=translation,season,episode"
-            ),
-            _ => panic!("expected iframe"),
-        }
+    fn resolves_the_original_embed_for_the_exact_dub() {
+        let payload = common::parse(PAYLOAD).unwrap();
+        let variant = common::selected(&payload, "Субтитры").unwrap();
+        assert_eq!(embed_url(&variant.url).unwrap().as_str(), variant.url);
         assert!(Component::get_link(PAYLOAD.into(), "missing".into(), None).is_err());
     }
 
@@ -137,13 +135,13 @@ mod tests {
             // Non-default ports are never accepted.
             "https://alloha.yani.tv:8443/?token_movie=0&translation=1&season=1&episode=1&token=1",
         ] {
-            assert!(stream(url).is_err(), "must reject {url}");
+            assert!(embed_url(url).is_err(), "must reject {url}");
         }
     }
 
     #[test]
     fn errors_never_echo_the_raw_url() {
-        let error = stream("https://secret-host.example/video/path").unwrap_err();
+        let error = embed_url("https://secret-host.example/video/path").unwrap_err();
         assert!(!error.contains("secret-host.example"), "{error}");
         assert!(!error.contains("path"), "{error}");
     }
