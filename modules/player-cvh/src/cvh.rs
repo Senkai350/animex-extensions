@@ -11,7 +11,9 @@ struct Item {
     episode: Option<u32>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Playlist {
+    is_serial: Option<bool>,
     items: Vec<Item>,
 }
 
@@ -41,17 +43,21 @@ fn studio(value: &str) -> String {
     value.strip_suffix("tv").unwrap_or(&value).to_string()
 }
 
-fn choose<'a>(items: &'a [Item], context: &CvhContext) -> Result<&'a Item, String> {
+fn choose<'a>(playlist: &'a Playlist, context: &CvhContext) -> Result<&'a Item, String> {
+    // CVH omits both numbers for films, which sources expose as a single episode.
+    let movie = playlist.is_serial == Some(false) && (context.season, context.episode) == (1, 1);
+    let voice = studio(&context.voice);
     // Never silently substitute a different episode, season, or voice.
-    items
+    playlist
+        .items
         .iter()
         .find(|item| {
-            item.season == Some(context.season)
-                && item.episode == Some(context.episode)
+            ((item.season == Some(context.season) && item.episode == Some(context.episode))
+                || (movie && item.season.is_none() && item.episode.is_none()))
                 && item
                     .voice_studio
                     .as_deref()
-                    .is_some_and(|v| studio(v) == studio(&context.voice))
+                    .is_some_and(|v| studio(v) == voice)
         })
         .ok_or_else(|| "CVH: requested season/episode/dub is unavailable".into())
 }
@@ -75,7 +81,7 @@ pub fn resolve(context: &CvhContext, referer: Option<&str>) -> Result<StreamData
     ]);
     let playlist: Playlist = serde_json::from_str(&get(url.as_str(), referer)?)
         .map_err(|e| format!("CVH playlist: {e}"))?;
-    let id = choose(&playlist.items, context)?
+    let id = choose(&playlist, context)?
         .vk_id
         .as_deref()
         .filter(|v| !v.is_empty())
@@ -137,11 +143,12 @@ mod tests {
     use super::*;
     #[test]
     fn selection_does_not_fall_back_to_another_episode_or_dub() {
-        let items: Vec<Item> = serde_json::from_value(serde_json::json!([
-            {"vkId":"wrong-season", "season":1,"episode":1,"voiceStudio":"AniLibria"},
-            {"vkId":"correct", "season":2,"episode":1,"voiceStudio":"AniLibria"}
-        ]))
-        .unwrap();
+        let playlist: Playlist =
+            serde_json::from_value(serde_json::json!({"isSerial": true, "items": [
+                {"vkId":"wrong-season", "season":1,"episode":1,"voiceStudio":"AniLibria"},
+                {"vkId":"correct", "season":2,"episode":1,"voiceStudio":"AniLibria"}
+            ]}))
+            .unwrap();
         let mut context = CvhContext {
             media_id: "other-title".into(),
             publisher_id: "other-publisher".into(),
@@ -151,14 +158,51 @@ mod tests {
             voice: "AnilibriaTV".into(),
         };
         assert_eq!(
-            choose(&items, &context).unwrap().vk_id.as_deref(),
+            choose(&playlist, &context).unwrap().vk_id.as_deref(),
             Some("correct")
         );
         context.episode = 2;
-        assert!(choose(&items, &context).is_err());
+        assert!(choose(&playlist, &context).is_err());
         context.episode = 1;
         context.voice = "missing".into();
-        assert!(choose(&items, &context).is_err());
+        assert!(choose(&playlist, &context).is_err());
+    }
+
+    #[test]
+    fn selects_the_requested_movie_voice_without_episode_numbers() {
+        let mut playlist: Playlist = serde_json::from_str(
+            r#"{"isSerial":false,"items":[
+                {"vkId":"different-voice","voiceStudio":"Amber"},
+                {"vkId":"missing-voice"},
+                {"vkId":"selected-voice","voiceStudio":"AniLibria"}
+            ]}"#,
+        )
+        .unwrap();
+        let mut context = CvhContext {
+            media_id: "film".into(),
+            publisher_id: "publisher".into(),
+            aggregator: "site".into(),
+            season: 1,
+            episode: 1,
+            voice: "AniLibria".into(),
+        };
+        assert_eq!(
+            choose(&playlist, &context).unwrap().vk_id.as_deref(),
+            Some("selected-voice")
+        );
+        context.episode = 2;
+        assert!(choose(&playlist, &context).is_err());
+        context.episode = 1;
+        context.season = 2;
+        assert!(choose(&playlist, &context).is_err());
+        context.season = 1;
+        context.voice = "unknown".into();
+        assert!(choose(&playlist, &context).is_err());
+        context.voice = "AniLibria".into();
+        for is_serial in [Some(true), None] {
+            playlist.is_serial = is_serial;
+            assert!(choose(&playlist, &context).is_err());
+        }
     }
     #[test]
     fn prefers_dash_and_keeps_hls_as_fallback() {
