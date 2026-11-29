@@ -2,7 +2,7 @@
   "id": "org.anilibria.source",
   "kind": "source",
   "name": "AniLibria",
-  "version": "1.5.5",
+  "version": "1.5.7",
   "api_version": 3,
   "author": {
     "name": "AniMex community",
@@ -14,6 +14,7 @@
   "permissions": {
     "network": [
       "anilibria.top",
+      "aniliberty.top",
       "cache.libria.fun",
       "libria.fun"
     ],

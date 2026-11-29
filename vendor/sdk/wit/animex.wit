@@ -7,6 +7,12 @@ package animex:module@0.3.0;
 /// player-модуль сам отдаёт озвучки и ссылку. Связь между источником и
 /// плеером идёт по `protocol`, а не по id модуля.
 interface types {
+  enum notification-level { info, success, error }
+  record notification {
+    level: notification-level,
+    message: string,
+  }
+
   enum airing-status { ongoing, released, anons, unknown }
 
   /// Canonical preview kinds. `anime-preview.kind` remains option<string> for
@@ -494,6 +500,13 @@ world tracker-module {
 world host-imports {
   import host;
   import websocket;
+  import notification-host;
+}
+
+/// Optional host import for user-facing feedback from any module call.
+interface notification-host {
+  use types.{notification};
+  notify: func(message: notification);
 }
 
 /// Optional presentation hints.
@@ -637,6 +650,22 @@ interface extension-settings-api {
 }
 world extension-settings-reader { export extension-settings-api; }
 
+/// Optional check of the saved configuration. Messages are user-facing plain text.
+interface extension-settings-check-api {
+  check-settings: func() -> result<option<string>, string>;
+}
+
+world extension-settings-check-reader { export extension-settings-check-api; }
+
+/// Optional hook called before persisting a settings update.
+/// Host config reads see the proposed values. Err rejects the update.
+interface extension-settings-save-api {
+  use types.{notification};
+  validate-settings: func() -> result<option<notification>, string>;
+}
+
+world extension-settings-save-reader { export extension-settings-save-api; }
+
 /// Optional playback lifecycle shared by all module kinds. Payloads use source
 /// identifiers and contain no playback references, links or credentials.
 interface episode-hooks-api {
@@ -665,4 +694,14 @@ world source-module-release-details-hooks {
   include source-module-release-details;
   export extension-settings-api;
   export episode-hooks-api;
+}
+
+world source-module-release-details-hooks-check {
+  include source-module-release-details-hooks;
+  export extension-settings-check-api;
+}
+
+world source-module-release-details-hooks-settings {
+  include source-module-release-details-hooks-check;
+  export extension-settings-save-api;
 }

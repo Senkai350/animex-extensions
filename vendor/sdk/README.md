@@ -69,3 +69,14 @@ A result containing a non-null sourceRef anywhere is memory-only at the host and
 not be modified to make it persistable. Ordinary successful empty/null capability
 outputs are valid cache results. SDK and WIT changes must remain compatible with the
 host API version or explicitly increment it.
+
+## Настройки и уведомления
+
+Источники, плееры и трекеры могут экспортировать `extension-settings-save-api`.
+Перед записью AniMex ждёт результат `validate-settings`. Значения черновика
+доступны через `config_get("settings.<id>")`. `Err(message)` отклоняет запись,
+а уведомление, возвращённое в `Ok(Some(notification))`, показывается после неё.
+
+Для уведомлений из других вызовов используйте `anm_sdk::notify` с уровнем
+`NotificationLevel::Info`, `Success` или `Error`. Хост должен поддерживать
+`notification-host`. [Контракт AniMex](https://github.com/Senkai350/animex/blob/master/docs/contracts/extension-hooks.md)

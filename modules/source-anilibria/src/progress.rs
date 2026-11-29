@@ -4,15 +4,19 @@ use std::collections::HashSet;
 use anm_sdk::{config_get, http_request, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
+use crate::animex::module::types::{Notification, NotificationLevel};
 use crate::exports::animex::module::{
     episode_hooks_api::{
         EpisodeIdentity, EpisodeProgress, HookEpisode, ReleaseIdentity, RemoteEpisodeProgress,
     },
     extension_settings_api::{SettingField, SettingKind, SettingOption},
 };
-use crate::{release_url, Component, API_BASE};
+use crate::Component;
+use url::Url;
 
 const SOURCE_ID: &str = "org.anilibria.source";
+const ACCOUNT_API: &str = "https://aniliberty.top/api/v1";
+const PROFILE_PATH: &str = "/accounts/users/me/profile";
 const LOGIN_PATH: &str = "/accounts/users/auth/login";
 const TIMECODES_PATH: &str = "/accounts/users/me/views/timecodes";
 const LOGIN_SETTING: &str = "login";
@@ -50,11 +54,6 @@ struct EpisodeView {
     #[serde(flatten)]
     timecode: Timecode,
     updated_at: Option<String>,
-}
-
-#[derive(Serialize)]
-struct EpisodeToClear<'a> {
-    release_episode_id: &'a str,
 }
 
 struct Session {
@@ -105,12 +104,44 @@ impl crate::exports::animex::module::extension_settings_api::Guest for Component
     }
 }
 
+impl crate::exports::animex::module::extension_settings_check_api::Guest for Component {
+    fn check_settings() -> Result<Option<String>, String> {
+        check_connection()
+            .map(|connected| connected.then(|| "Вход в AniLiberty подтверждён".into()))
+    }
+}
+
+impl crate::exports::animex::module::extension_settings_save_api::Guest for Component {
+    fn validate_settings() -> Result<Option<Notification>, String> {
+        let (level, message) = if check_connection()? {
+            (NotificationLevel::Success, "Вход в AniLiberty подтверждён")
+        } else {
+            (
+                NotificationLevel::Info,
+                "Для входа в AniLiberty укажите логин и пароль",
+            )
+        };
+        Ok(Some(Notification {
+            level,
+            message: message.into(),
+        }))
+    }
+}
+
+fn check_connection() -> Result<bool, String> {
+    with_session(None, |session| {
+        session.request(&format!("{ACCOUNT_API}{PROFILE_PATH}"), "GET", None)?;
+        Ok(())
+    })
+    .map(|result| result.is_some())
+}
+
 impl crate::exports::animex::module::episode_hooks_api::Guest for Component {
     fn progress_updated(episode: EpisodeIdentity, progress: EpisodeProgress) -> Result<(), String> {
         if !can_sync_episode(&episode) || !valid_position(progress.position_sec) {
             return Ok(());
         }
-        with_session(EXPORT, |session| {
+        with_session(Some(EXPORT), |session| {
             session.save(Timecode {
                 release_episode_id: episode.episode_id,
                 time: progress.position_sec,
@@ -124,10 +155,7 @@ impl crate::exports::animex::module::episode_hooks_api::Guest for Component {
         if !can_sync_episode(&episode) {
             return Ok(());
         }
-        with_session(EXPORT, |session| {
-            if !watched {
-                return session.clear(&episode.episode_id);
-            }
+        with_session(Some(EXPORT), |session| {
             let time = match session.last_write.as_ref() {
                 Some(last) if last.release_episode_id == episode.episode_id => last.time,
                 _ => session
@@ -141,7 +169,7 @@ impl crate::exports::animex::module::episode_hooks_api::Guest for Component {
             session.save(Timecode {
                 release_episode_id: episode.episode_id,
                 time,
-                is_watched: true,
+                is_watched: watched,
             })
         })?;
         Ok(())
@@ -156,7 +184,7 @@ impl crate::exports::animex::module::episode_hooks_api::Guest for Component {
         {
             return Ok(Vec::new());
         }
-        with_session(IMPORT, |session| {
+        with_session(Some(IMPORT), |session| {
             let views = session.release_timecodes(&release.release_id)?;
             Ok(map_progress(&episodes, views))
         })
@@ -183,29 +211,22 @@ impl Session {
 
     fn save(&mut self, timecode: Timecode) -> Result<(), String> {
         let body = encode(&[&timecode])?;
-        self.request(&format!("{API_BASE}{TIMECODES_PATH}"), "POST", Some(body))?;
+        self.request(
+            &format!("{ACCOUNT_API}{TIMECODES_PATH}"),
+            "POST",
+            Some(body),
+        )?;
         self.last_write = Some(timecode);
         Ok(())
     }
 
-    fn clear(&mut self, episode_id: &str) -> Result<(), String> {
-        let body = encode(&[EpisodeToClear {
-            release_episode_id: episode_id,
-        }])?;
-        self.request(&format!("{API_BASE}{TIMECODES_PATH}"), "DELETE", Some(body))?;
-        if self
-            .last_write
-            .as_ref()
-            .is_some_and(|last| last.release_episode_id == episode_id)
-        {
-            self.last_write = None;
-        }
-        Ok(())
-    }
-
     fn release_timecodes(&mut self, release_id: &str) -> Result<Vec<EpisodeView>, String> {
-        let url = format!("{}/episodes/timecodes", release_url(release_id)?);
-        let response = self.request(&url, "GET", None)?;
+        let mut url = Url::parse(&format!("{ACCOUNT_API}/anime/releases"))
+            .map_err(|_| "Не удалось подготовить адрес AniLiberty")?;
+        url.path_segments_mut()
+            .map_err(|_| "Не удалось подготовить адрес AniLiberty")?
+            .extend([release_id, "episodes", "timecodes"]);
+        let response = self.request(url.as_str(), "GET", None)?;
         serde_json::from_slice(&response.body)
             .map_err(|_| "Не удалось прочитать прогресс AniLiberty".into())
     }
@@ -216,10 +237,9 @@ fn setting(id: &str) -> Result<Option<String>, String> {
 }
 
 fn with_session<T>(
-    direction: &str,
+    direction: Option<&str>,
     run: impl FnOnce(&mut Session) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
-    let mode = setting(MODE_SETTING)?.unwrap_or_else(|| BOTH.into());
     let login_name = setting(LOGIN_SETTING)?
         .unwrap_or_default()
         .trim()
@@ -228,7 +248,7 @@ fn with_session<T>(
 
     SESSION.with(|state| {
         let mut session = state.borrow_mut();
-        if mode == OFF || login_name.is_empty() || password.is_empty() {
+        if login_name.is_empty() || password.is_empty() {
             *session = None;
             return Ok(None);
         }
@@ -242,8 +262,14 @@ fn with_session<T>(
         {
             *session = None;
         }
-        if mode != BOTH && mode != direction {
-            return Ok(None);
+        if let Some(direction) = direction {
+            let mode = setting(MODE_SETTING)?.unwrap_or_else(|| BOTH.into());
+            if mode != BOTH && mode != direction {
+                if mode == OFF {
+                    *session = None;
+                }
+                return Ok(None);
+            }
         }
         let current = match session.as_mut() {
             Some(current) => current,
@@ -258,7 +284,7 @@ fn with_session<T>(
 }
 
 fn login(credentials: &Credentials) -> Result<String, String> {
-    let url = format!("{API_BASE}{LOGIN_PATH}");
+    let url = format!("{ACCOUNT_API}{LOGIN_PATH}");
     let response = send(&url, "POST", None, Some(encode(credentials)?))?;
     if matches!(response.status, 401 | 403 | 422) {
         return Err(

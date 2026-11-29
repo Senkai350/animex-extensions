@@ -12,6 +12,7 @@ pub mod protocol;
 mod release;
 
 pub use bindings::animex::module::host;
+pub use bindings::animex::module::types::{Notification, NotificationLevel};
 pub use bindings::animex::module::websocket;
 pub use cache::{cache_get, cache_set, data_cache_get, force_refresh};
 pub use http::{ensure_success, get, get_json, http_request, post_json, HttpRequest, HttpResponse};
@@ -37,4 +38,12 @@ pub fn log_error(message: &str) {
 /// Read a plugin setting supplied by the host at load time.
 pub fn config_get(key: &str) -> Result<Option<String>, String> {
     Ok(host::config_get(key))
+}
+
+/// Ask AniMex to display a plain-text notification inside the app.
+pub fn notify(level: NotificationLevel, message: &str) {
+    bindings::animex::module::notification_host::notify(&Notification {
+        level,
+        message: message.into(),
+    });
 }

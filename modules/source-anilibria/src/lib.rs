@@ -7,7 +7,7 @@
 
 wit_bindgen::generate!({
     path: "../../vendor/sdk/wit",
-    world: "source-module-release-details-hooks",
+    world: "source-module-release-details-hooks-settings",
 });
 
 mod progress;
