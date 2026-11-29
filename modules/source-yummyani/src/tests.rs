@@ -253,6 +253,13 @@ fn filter_metadata_exposes_both_uses_of_the_genre_taxonomy_and_open_ranges() {
     let sort = Component::get_sorting().unwrap().unwrap();
     assert_eq!(sort.default.as_deref(), Some("top"));
     assert_eq!(sort.default_direction.as_deref(), Some("auto"));
+    assert_eq!(
+        sort.directions
+            .iter()
+            .find(|option| option.value == "auto")
+            .map(|option| option.label.as_str()),
+        Some("Авто")
+    );
     assert!(sort.options.iter().any(|option| option.value == "random"));
 }
 
