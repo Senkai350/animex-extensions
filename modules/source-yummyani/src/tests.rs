@@ -676,6 +676,43 @@ fn cvh_rows_require_the_exact_episode_and_an_unambiguous_context() {
 }
 
 #[test]
+fn alloha_lists_dubs_with_the_embed_shapes_returned_by_yummyanime() {
+    let variants = [
+        ("Standard", "token_movie=1&season=1&episode=1"),
+        ("Kinopoisk", "kp=2&season=1&episode=1"),
+        ("World Art", "world_art=3&season=1&episode=1"),
+        ("Short", "token_movie=4"),
+    ];
+    let rows: Vec<_> = variants
+        .iter()
+        .map(|(label, query)| {
+            row(
+                2,
+                label,
+                serde_json::json!("1"),
+                &format!("//alloha.yani.tv/?{query}&translation=340&token=fixture"),
+                1420,
+                None,
+                None,
+            )
+        })
+        .collect();
+    let rows = decode_rows(&rows_body(&rows));
+    let candidates = player_candidates(&rows.iter().collect::<Vec<_>>());
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].protocol, "alloha.embed.v1");
+    let payload: EmbedPayload = serde_json::from_str(&candidates[0].payload).unwrap();
+    assert_eq!(payload.variants.len(), variants.len());
+    for (variant, (label, query)) in payload.variants.iter().zip(variants) {
+        assert_eq!(variant.id, label);
+        assert_eq!(
+            variant.url,
+            format!("https://alloha.yani.tv/?{query}&translation=340&token=fixture")
+        );
+    }
+}
+
+#[test]
 fn alloha_rows_require_complete_unique_params_and_the_exact_episode() {
     let rows = decode_rows(&rows_body(&[
         // Numeric episode 1 for a row of episode 2: skipped.
@@ -686,6 +723,8 @@ fn alloha_rows_require_complete_unique_params_and_the_exact_episode() {
         row(2, "Озвучка C", serde_json::json!("2"), "//alloha.yani.tv/?token_movie=00000000000000000000000000000000&translation=340&season=1&episode=2&token=1&token=2", 1420, None, None),
         // Missing parameter.
         row(2, "Озвучка D", serde_json::json!("2"), "//alloha.yani.tv/?translation=340&season=1&episode=2&token=1", 1420, None, None),
+        // The short form only selects the first episode.
+        row(2, "Озвучка F", serde_json::json!("2"), "//alloha.yani.tv/?token_movie=1&translation=340&token=1", 1420, None, None),
         // The exact episode with complete parameters stays routable.
         row(2, "Озвучка E", serde_json::json!("2"), &ALLOHA_ANILIBRIA.replace("episode=1", "episode=2"), 1420, None, None),
     ]));

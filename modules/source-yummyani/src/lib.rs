@@ -11,8 +11,8 @@
 //! 1 Aksor, 2 Alloha, 3 CVH, 4 Kodik) with one dub variant per voice and
 //! only for the canonical episode id of the requested release. The CVH
 //! iframe must carry an unambiguous context naming the exact episode; the
-//! Alloha iframe must carry every required parameter exactly once, never
-//! blank, and its numeric `episode` must match the row. Embed URLs are
+//! Alloha iframe can omit season and episode for episode 1, otherwise
+//! its numeric `episode` must match the row. Embed URLs are
 //! validated (HTTPS, exact host, no credentials, no non-default port)
 //! before they reach the player modules; Alloha tokens stay inside the
 //! ephemeral playback payload and are never inspected, cached or logged.
@@ -26,6 +26,8 @@ wit_bindgen::generate!({
     world: "source-module-release-details",
 });
 
+#[path = "../../player-embed-common/alloha.rs"]
+mod alloha;
 mod catalog;
 
 use anm_sdk::protocol::provider_embed::{CvhContext, EmbedPayload, EmbedVariant};
@@ -57,13 +59,6 @@ const CVH_IFRAME_PATH: &str = "/iframeCVH.html";
 const CVH_PUBLISHER: &str = "745";
 const CVH_AGGREGATOR: &str = "mali";
 const CVH_SEASON: u32 = 1;
-
-/// The official Alloha iframe host and exact path.
-const ALLOHA_HOST: &str = "alloha.yani.tv";
-const ALLOHA_PATH: &str = "/";
-/// Required Alloha parameters; values stay opaque and are never inspected.
-const REQUIRED_ALLOHA_PARAMS: &[&str] =
-    &["token_movie", "translation", "season", "episode", "token"];
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
@@ -694,40 +689,15 @@ fn cvh_context(url: &Url) -> Option<CvhContext> {
     })
 }
 
-/// The official Alloha iframe: exact host, exact `/` path, every required
-/// parameter present exactly once and never blank. A clearly numeric
-/// `episode` parameter must name the row's episode. Parameter values stay
-/// opaque and are never inspected or logged.
 fn alloha_url(url: &Url, number: Option<u32>) -> bool {
-    if url.host_str() != Some(ALLOHA_HOST) || url.path() != ALLOHA_PATH {
-        return false;
-    }
-    let mut present: Vec<String> = Vec::new();
-    let mut episode = None;
-    for (name, value) in url.query_pairs() {
-        let name = name.into_owned();
-        if !REQUIRED_ALLOHA_PARAMS.contains(&name.as_str()) {
-            continue;
-        }
-        if present.contains(&name) || value.trim().is_empty() {
-            return false;
-        }
-        if name == "episode" {
-            episode = Some(value.into_owned());
-        }
-        present.push(name);
-    }
-    if present.len() != REQUIRED_ALLOHA_PARAMS.len() {
-        return false;
-    }
-    match (
-        episode
-            .as_deref()
-            .and_then(|value| value.trim().parse::<u32>().ok()),
-        number,
-    ) {
-        (Some(episode), Some(number)) => episode == number,
-        _ => true,
+    match alloha::validate(url) {
+        // YummyAnime uses the short embed for the first episode of some dubs.
+        Ok(None) => number == Some(1),
+        Ok(Some(episode)) => match episode.trim().parse::<u32>() {
+            Ok(episode) => number == Some(episode),
+            Err(_) => true,
+        },
+        Err(_) => false,
     }
 }
 

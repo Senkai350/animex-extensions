@@ -27,11 +27,12 @@ matches the row and whose `dubbing_code` is non-empty and unambiguous; it
 carries the real integration context (`anime_id` as CVH media id,
 `dubbing_code` voice, exact `episode`, publisher `745`, aggregator `mali`,
 season 1) with referer `https://ru.yummyani.me/`, Kodik with
-`https://old.yummyani.me/`. Alloha rows must carry every required parameter
-(`token_movie`, `translation`, `season`, `episode`, `token`) exactly once,
-never blank, and a clearly numeric `episode` must match the row; the same
-rules are enforced again by the `org.alloha.player` module. Parameter values
-are never inspected or printed. `get_players` always requests a fresh videos
+`https://old.yummyani.me/`. Alloha embeds carry a single movie selector
+(`token_movie`, `kp`, or `world_art`), `translation` and `token`. If present,
+`season` and `episode` appear together and a numeric `episode` must match
+the row. The short form is accepted for episode 1. The source and player
+share URL validation, and the original embed is passed through without
+rewriting its query. `get_players` always requests a fresh videos
 list: Alloha tokens are ephemeral playback data, never cached or logged by
 this module, and release/episode metadata stays persistable in the host
 output cache (no opaque `sourceRef`). Optional `mirror` configuration still

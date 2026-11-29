@@ -3,6 +3,8 @@
 //! Resolves native HLS from a validated `alloha.embed.v1` episode and dub.
 
 wit_bindgen::generate!({ path: "../../vendor/sdk/wit", world: "player-module" });
+#[path = "../../player-embed-common/alloha.rs"]
+mod alloha;
 mod authorization;
 #[path = "../../player-embed-common/mod.rs"]
 mod common;
@@ -14,38 +16,9 @@ use animex::module::types::{Dub, PlayerCapabilities, StreamData};
 use exports::animex::module::player_api::Guest;
 use url::Url;
 
-const HOST: &str = "alloha.yani.tv";
-const REQUIRED_PARAMS: &[&str] = &["token_movie", "translation", "season", "episode", "token"];
-
 fn embed_url(url: &str) -> Result<Url, String> {
     let url = common::https_url(url)?;
-    if url.host_str() != Some(HOST) {
-        // Never echo the raw host or path in errors.
-        return Err("alloha: unexpected host".into());
-    }
-    if url.port().is_some() {
-        return Err("alloha: non-default ports are not allowed".into());
-    }
-    if url.path() != "/" {
-        return Err("alloha: unexpected path".into());
-    }
-    let mut present: Vec<String> = Vec::new();
-    for (name, value) in url.query_pairs() {
-        let name = name.into_owned();
-        if !REQUIRED_PARAMS.contains(&name.as_str()) {
-            continue;
-        }
-        // Required parameters appear exactly once and are never blank.
-        if present.contains(&name) || value.trim().is_empty() {
-            return Err("alloha: malformed required parameter".into());
-        }
-        present.push(name);
-    }
-    for required in REQUIRED_PARAMS {
-        if !present.iter().any(|name| name == required) {
-            return Err(format!("alloha: missing '{required}' parameter"));
-        }
-    }
+    alloha::validate(&url)?;
     Ok(url)
 }
 
@@ -116,6 +89,18 @@ mod tests {
     }
 
     #[test]
+    fn accepts_original_embeds_with_alternate_movie_selectors_and_short_form() {
+        for query in [
+            "kp=1&season=1&episode=2",
+            "world_art=2&season=1&episode=2",
+            "token_movie=3",
+        ] {
+            let url = format!("https://alloha.yani.tv/?{query}&translation=340&token=fixture");
+            assert_eq!(embed_url(&url).unwrap().as_str(), url);
+        }
+    }
+
+    #[test]
     fn rejects_foreign_hosts_paths_schemes_and_incomplete_urls() {
         for url in [
             "https://player.aksor.tv/video/0123456789abcdef0123456789abcdef",
@@ -123,12 +108,15 @@ mod tests {
             "https://alloha.yani.tv/embed",
             // No query parameters at all.
             "https://alloha.yani.tv/",
-            // Missing `token_movie`.
+            // Missing movie selector.
             "https://alloha.yani.tv/?translation=1&season=1&episode=1&token=1",
             // Blank required parameter.
             "https://alloha.yani.tv/?token_movie=&translation=1&season=1&episode=1&token=1",
             // Duplicate required parameter.
             "https://alloha.yani.tv/?token_movie=0&translation=1&season=1&episode=1&token=1&token=2",
+            // Ambiguous movie selector and incomplete episode context.
+            "https://alloha.yani.tv/?token_movie=0&kp=1&translation=1&token=1",
+            "https://alloha.yani.tv/?kp=1&translation=1&episode=2&token=1",
             // Plain http and credentials are never accepted.
             "http://alloha.yani.tv/?token_movie=0&translation=1&season=1&episode=1&token=1",
             "https://user:pass@alloha.yani.tv/?token_movie=0&translation=1&season=1&episode=1&token=1",
