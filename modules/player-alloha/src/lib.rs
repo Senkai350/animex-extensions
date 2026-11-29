@@ -12,7 +12,7 @@ mod iframe;
 mod resolve;
 mod session;
 
-use animex::module::types::{Dub, PlayerCapabilities, StreamData, StreamIframe};
+use animex::module::types::{Dub, PlayerCapabilities, StreamData};
 use exports::animex::module::player_api::Guest;
 use url::Url;
 
@@ -20,24 +20,6 @@ fn embed_url(url: &str) -> Result<Url, String> {
     let url = common::https_url(url)?;
     alloha::validate(&url)?;
     Ok(url)
-}
-
-fn resolve_or_embed(
-    embed: Url,
-    prefer_embed: bool,
-    native: impl FnOnce(&Url) -> Result<StreamData, String>,
-    warn: impl FnOnce(&str),
-) -> StreamData {
-    if prefer_embed {
-        return StreamData::Iframe(StreamIframe { url: embed.into() });
-    }
-    match native(&embed) {
-        Ok(stream) => stream,
-        Err(error) => {
-            warn(&error);
-            StreamData::Iframe(StreamIframe { url: embed.into() })
-        }
-    }
 }
 
 struct Component;
@@ -71,17 +53,11 @@ impl Guest for Component {
     ) -> Result<StreamData, String> {
         let payload = common::parse(&payload)?;
         let variant = common::selected(&payload, &dub_id)?;
-        let embed = embed_url(&variant.url)?;
-        Ok(resolve_or_embed(
-            embed,
-            anm_sdk::config_get("playback.prefer_embed")
-                .ok()
-                .flatten()
-                .as_deref()
-                == Some("true"),
-            |embed| resolve::stream(embed, payload.referer.as_deref(), quality.as_deref()),
-            |error| anm_sdk::log_warn(&format!("{error}; using the official Alloha player")),
-        ))
+        resolve::stream(
+            &embed_url(&variant.url)?,
+            payload.referer.as_deref(),
+            quality.as_deref(),
+        )
     }
 }
 export!(Component);
@@ -121,38 +97,6 @@ mod tests {
         ] {
             let url = format!("https://alloha.yani.tv/?{query}&translation=340&token=fixture");
             assert_eq!(embed_url(&url).unwrap().as_str(), url);
-        }
-    }
-
-    #[test]
-    fn embedded_recovery_does_not_open_a_native_session() {
-        let payload = common::parse(PAYLOAD).unwrap();
-        let variant = common::selected(&payload, "Субтитры").unwrap();
-        let stream = resolve_or_embed(
-            embed_url(&variant.url).unwrap(),
-            true,
-            |_| panic!("native resolution must not run"),
-            |_| panic!("no failure occurred"),
-        );
-        match stream {
-            StreamData::Iframe(frame) => assert_eq!(frame.url, variant.url),
-            _ => panic!("expected the official Alloha player"),
-        }
-    }
-
-    #[test]
-    fn malformed_native_response_falls_back_to_the_same_episode_and_dub() {
-        let payload = common::parse(PAYLOAD).unwrap();
-        let variant = common::selected(&payload, "Субтитры").unwrap();
-        let stream = resolve_or_embed(
-            embed_url(&variant.url).unwrap(),
-            false,
-            |_| Err("alloha: invalid playback response".into()),
-            |error| assert_eq!(error, "alloha: invalid playback response"),
-        );
-        match stream {
-            StreamData::Iframe(frame) => assert_eq!(frame.url, variant.url),
-            _ => panic!("expected the official Alloha player"),
         }
     }
 

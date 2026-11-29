@@ -142,6 +142,16 @@ fn fetch(
     String::from_utf8(response.body).map_err(|_| format!("alloha: invalid {stage} text"))
 }
 
+fn parse_media(body: &str) -> Result<Media, String> {
+    serde_json::from_str(body).map_err(|error| {
+        use serde_json::error::Category;
+        match error.classify() {
+            Category::Data => "alloha: playback API response has no valid HLS/session data".into(),
+            _ => "alloha: playback API returned an unreadable JSON response".into(),
+        }
+    })
+}
+
 fn subtitle_tracks(value: serde_json::Value, embed: &Url) -> Vec<SubtitleTrack> {
     let serde_json::Value::Array(tracks) = value else {
         return Vec::new();
@@ -234,8 +244,7 @@ pub(super) fn stream(
         Some(body),
         "playback API",
     )?;
-    let media: Media =
-        serde_json::from_str(&media).map_err(|_| "alloha: invalid playback response")?;
+    let media = parse_media(&media)?;
     let selected = select(&media, quality)?;
     let (connection, edge_hash) = session::start(
         &media.pnr,
@@ -268,6 +277,18 @@ pub(super) fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_the_failed_response_stage_without_echoing_its_payload() {
+        for (body, expected) in [
+            ("<html>private</html>", "unreadable JSON"),
+            (r#"{"error":"private"}"#, "no valid HLS/session data"),
+        ] {
+            let error = parse_media(body).err().unwrap();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("private"));
+        }
+    }
 
     #[test]
     fn keeps_both_caption_tracks_in_the_same_language_and_ignores_other_entries() {
