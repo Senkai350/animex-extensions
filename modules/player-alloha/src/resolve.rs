@@ -20,7 +20,7 @@ struct Media {
     pnr: String,
     pnk: String,
     #[serde(default)]
-    tracks: Option<Vec<Track>>,
+    tracks: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -29,7 +29,7 @@ struct Audio {
     audio_id: serde_json::Value,
     #[serde(default)]
     default: serde_json::Value,
-    quality: BTreeMap<u16, String>,
+    quality: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -74,11 +74,12 @@ fn select(media: &Media, quality: Option<&str>) -> Result<Selected, String> {
     let entries: BTreeMap<_, _> = audio
         .quality
         .iter()
-        .filter_map(|(&height, urls)| {
+        .filter_map(|(label, urls)| {
+            let height = label.trim_end_matches('p').parse::<u16>().ok()?;
             // The provider separates ordered alternatives with the word "or".
             let url = urls
+                .as_str()?
                 .split_ascii_whitespace()
-                .filter(|part| *part != "or")
                 .find_map(|part| common::https_url(part).ok())?;
             Some((height, url.to_string()))
         })
@@ -139,6 +140,38 @@ fn fetch(
         return Err(format!("alloha: {stage} returned HTTP {}", response.status));
     }
     String::from_utf8(response.body).map_err(|_| format!("alloha: invalid {stage} text"))
+}
+
+fn subtitle_tracks(value: serde_json::Value, embed: &Url) -> Vec<SubtitleTrack> {
+    let serde_json::Value::Array(tracks) = value else {
+        return Vec::new();
+    };
+
+    tracks
+        .into_iter()
+        .filter_map(|track| {
+            // An unrelated metadata or malformed track cannot invalidate the video.
+            let track: Track = serde_json::from_value(track).ok()?;
+            if track
+                .kind
+                .as_deref()
+                .is_some_and(|kind| !matches!(kind, "subtitles" | "captions"))
+            {
+                return None;
+            }
+            let path = track.url?;
+            if path.trim().is_empty() {
+                return None;
+            }
+            let url = embed.join(path.trim()).ok()?;
+            Some(SubtitleTrack {
+                url: common::https_url(url.as_str()).ok()?.into(),
+                lang: track.lang.unwrap_or_else(|| "und".into()),
+                label: track.label,
+                is_default: enabled(&track.default),
+            })
+        })
+        .collect()
 }
 
 pub(super) fn stream(
@@ -228,33 +261,35 @@ pub(super) fn stream(
         })
         .collect(),
         qualities: selected.qualities,
-        subtitles: media
-            .tracks
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|track| {
-                if track
-                    .kind
-                    .as_deref()
-                    .is_some_and(|kind| !matches!(kind, "subtitles" | "captions"))
-                {
-                    return None;
-                }
-                let url = common::https_url(&track.url?).ok()?.to_string();
-                Some(SubtitleTrack {
-                    url,
-                    lang: track.lang.unwrap_or_else(|| "und".into()),
-                    label: track.label,
-                    is_default: enabled(&track.default),
-                })
-            })
-            .collect(),
+        subtitles: subtitle_tracks(media.tracks, embed),
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_both_caption_tracks_in_the_same_language_and_ignores_other_entries() {
+        let embed = Url::parse("https://alloha.yani.tv/").unwrap();
+        let tracks = subtitle_tracks(
+            serde_json::json!([
+                {"kind": "captions", "label": "Full", "language": "rus", "src": "//cdn.example/dialogue.vtt"},
+                {"kind": "captions", "label": "Signs", "language": "rus", "src": "/signs.vtt", "default": 1},
+                {"kind": "thumbnails", "src": "/preview.vtt"},
+                {"kind": "captions", "src": 42},
+                {"kind": "captions", "src": "http://example.org/insecure.vtt"},
+                {"kind": "captions", "src": ""}
+            ]),
+            &embed,
+        );
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].url, "https://cdn.example/dialogue.vtt");
+        assert_eq!(tracks[1].url, "https://alloha.yani.tv/signs.vtt");
+        assert_eq!(tracks[0].lang, tracks[1].lang);
+        assert!(tracks[1].is_default);
+        assert!(subtitle_tracks(serde_json::Value::Null, &embed).is_empty());
+    }
 
     #[test]
     fn honors_default_audio_and_requested_quality() {
