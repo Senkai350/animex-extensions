@@ -22,12 +22,12 @@
 //! We therefore implement the service-side behaviour locally: a persisted
 //! 2-second spacing between requests, long TTLs, `If-None-Match`/`If-Modified-
 //! Since`, a 7-day negative cache, stale-on-error and a shared cooldown after
-//! 403/429/5xx/network failures.
+//! 403/429/5xx responses. Transport errors leave request pacing in effect.
 
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anm_sdk::HttpRequest;
+use anm_sdk::{HttpRequest, HttpResponse};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::html;
@@ -52,7 +52,7 @@ pub const TTL_SECTION_MS: u64 = 24 * 60 * 60 * 1_000;
 const STALE_MAX_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 /// Jikan REST caches 404s for seven days (`CACHE_404_EXPIRE`).
 const MISSING_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
-/// Short pause after a network/5xx failure.
+/// Default pause after an HTTP 429 or 5xx response.
 const FAILURE_COOLDOWN_MS: u64 = 30_000;
 /// Cloudflare/WAF rejection needs a much longer pause than a transient 5xx.
 const CHALLENGE_COOLDOWN_MS: u64 = 10 * 60 * 1_000;
@@ -365,6 +365,15 @@ fn request_headers(cached: Option<&CachedPage>) -> Vec<(String, String)> {
 /// `cache_key` is stable and independent from the URL slug; `path` must start
 /// with `/`. Forced metadata reads report network failures instead of stale success.
 pub fn get_page(cache_key: &str, path: &str, ttl_ms: u64) -> Result<String, String> {
+    get_page_with(cache_key, path, ttl_ms, anm_sdk::http_request)
+}
+
+fn get_page_with(
+    cache_key: &str,
+    path: &str,
+    ttl_ms: u64,
+    request: impl Fn(&HttpRequest) -> Result<HttpResponse, String>,
+) -> Result<String, String> {
     let now = now_ms();
     let cached = cache_for_request(load_page(cache_key), anm_sdk::force_refresh());
     if cached
@@ -390,7 +399,7 @@ pub fn get_page(cache_key: &str, path: &str, ttl_ms: u64) -> Result<String, Stri
     for attempt in 0..3 {
         wait_for_slot();
         let headers = request_headers(cached.as_ref());
-        let response = match anm_sdk::http_request(&HttpRequest {
+        let response = match request(&HttpRequest {
             url: url.clone(),
             method: None,
             headers,
@@ -401,7 +410,7 @@ pub fn get_page(cache_key: &str, path: &str, ttl_ms: u64) -> Result<String, Stri
                 warn(&format!(
                     "MyAnimeList: network request failed for {path}: {error}"
                 ));
-                last_error = trip_breaker(FAILURE_COOLDOWN_MS, network_failure_reason(&error));
+                last_error = network_failure_reason(&error).to_string();
                 break;
             }
         };
@@ -582,7 +591,11 @@ mod tests {
     fn breaker_fails_fast_and_keeps_cached_pages_usable() {
         let mut breaker = Breaker::default();
         assert!(breaker.error(1_000).is_none());
-        let error = breaker.trip(1_000, FAILURE_COOLDOWN_MS, "Нет соединения");
+        let error = breaker.trip(
+            1_000,
+            FAILURE_COOLDOWN_MS,
+            "Сервис MyAnimeList временно недоступен",
+        );
         assert!(error.contains("30 с."));
         assert_eq!(breaker.error(1_001).as_deref(), Some(error.as_str()));
         assert!(breaker.error(31_000).is_none());
@@ -628,6 +641,28 @@ mod tests {
             "mal:v1:search:naruto shippuden"
         );
         assert_eq!(search_key("Bleach/??"), "mal:v1:search:bleach");
+    }
+
+    #[test]
+    fn network_failure_allows_the_next_paced_request() {
+        let path = "/anime/20";
+        let cache_key = "mal:v1:page:anime:20";
+        let error =
+            get_page_with(cache_key, path, TTL_DETAIL_MS, |_| Err("DNS error".into())).unwrap_err();
+        assert_eq!(error, "Нет соединения с MyAnimeList (myanimelist.net)");
+
+        let page = include_str!("../tests/fixtures/anime.html");
+        let body = get_page_with(cache_key, path, TTL_DETAIL_MS, |_| {
+            Ok(HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: page.as_bytes().to_vec(),
+            })
+        })
+        .unwrap();
+        let entry = crate::model::EntryRef::parse("20").unwrap();
+        let document = html::document(&body);
+        assert_eq!(crate::parse::anime::title(&document, &entry), "Naruto");
     }
 
     #[test]
