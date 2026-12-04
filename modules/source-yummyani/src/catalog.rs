@@ -131,6 +131,32 @@ pub(super) fn url(
     api_url_for(base, "/api/anime", &args)
 }
 
+pub(super) fn latest_url(base: &str, page: u32) -> Result<String, String> {
+    url(
+        base,
+        None,
+        &CatalogParams {
+            page,
+            search: None,
+            sort: Some(r#"{"value":"year","direction":"desc"}"#.into()),
+            filters: vec![("status".into(), "ongoing".into())],
+        },
+    )
+}
+
+pub(super) fn popular_url(base: &str, page: u32) -> Result<String, String> {
+    url(
+        base,
+        None,
+        &CatalogParams {
+            page,
+            search: None,
+            sort: Some(r#"{"value":"rating","direction":"desc"}"#.into()),
+            filters: Vec::new(),
+        },
+    )
+}
+
 fn max_year() -> u32 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -15,7 +15,10 @@ puts the most relevant results first, orders titles A–Z, and uses descending
 order for numeric sorts. The random-title action uses
 `sort=random&limit=1` with the same active filters.
 
-The reserved `get_latest` and `get_popular` feeds return a successful empty page.
+The home feed `get_latest` shows ongoing anime ordered by release year, newest
+first. Its optional `source-home-api.get-latest-title` export labels the feed
+«Свежие онгоинги». The `get_popular` home feed orders anime by rating, highest
+first.
 
 Videos are grouped by the site `data.player_id` (1 Aksor, 2 Alloha, 3 CVH,
 4 Kodik) into independent candidates with one dub variant per exact voice —

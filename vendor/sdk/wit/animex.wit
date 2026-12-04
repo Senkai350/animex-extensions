@@ -547,6 +547,18 @@ world catalog-sorting-reader {
   export catalog-sorting-api;
 }
 
+/// Optional display title for the source's get-latest feed.
+interface source-home-api {
+  get-latest-title: func() -> option<string>;
+}
+
+world source-home-reader { export source-home-api; }
+
+world source-module-home {
+  include source-module-release-details;
+  export source-home-api;
+}
+
 /// Optional capabilities, independent of source/tracker role. Tracker references
 /// use the tracker-local id and no payload. Missing export means unsupported;
 /// a supported export returning [] means no results.

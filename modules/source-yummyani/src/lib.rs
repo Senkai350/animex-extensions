@@ -23,7 +23,7 @@
 
 wit_bindgen::generate!({
     path: "../../vendor/sdk/wit",
-    world: "source-module-release-details",
+    world: "source-module-home",
 });
 
 #[path = "../../player-embed-common/alloha.rs"]
@@ -40,6 +40,7 @@ use animex::module::types::{
 use exports::animex::module::catalog_sorting_api::Guest as SortingGuest;
 use exports::animex::module::filter_ui_api::Guest as FilterUiGuest;
 use exports::animex::module::source_api::Guest;
+use exports::animex::module::source_home_api::Guest as HomeGuest;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use url::Url;
@@ -840,22 +841,6 @@ fn fetch_listing(url: &str, page: u32) -> Result<CatalogPage, String> {
     listing_page(&body, page)
 }
 
-/// Successful empty page for reserved feeds the site cannot honestly
-/// provide. Documented as "unsupported operation": never fictitious rows,
-/// never a global home error.
-fn unsupported_page(page: u32) -> CatalogPage {
-    CatalogPage {
-        items: Vec::new(),
-        meta: PageMeta {
-            page,
-            per_page: 1,
-            total: None,
-            total_pages: None,
-            has_next: false,
-        },
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Guest implementation.
 // ---------------------------------------------------------------------------
@@ -883,6 +868,12 @@ impl SortingGuest for Component {
     }
 }
 
+impl HomeGuest for Component {
+    fn get_latest_title() -> Option<String> {
+        Some("Свежие онгоинги".into())
+    }
+}
+
 impl Guest for Component {
     fn get_filters() -> Result<Vec<FilterField>, String> {
         Ok(catalog::filters())
@@ -896,13 +887,11 @@ impl Guest for Component {
     }
 
     fn get_latest(page: u32) -> Result<CatalogPage, String> {
-        // The API provides release-year order but no catalog-update sort.
-        Ok(unsupported_page(page))
+        fetch_listing(&catalog::latest_url(&base(), page)?, page)
     }
 
     fn get_popular(page: u32) -> Result<CatalogPage, String> {
-        // This source does not expose a separate popular feed.
-        Ok(unsupported_page(page))
+        fetch_listing(&catalog::popular_url(&base(), page)?, page)
     }
 
     fn search(query: String, params: CatalogParams) -> Result<CatalogPage, String> {

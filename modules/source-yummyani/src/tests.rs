@@ -155,7 +155,7 @@ fn error_envelopes_surface_the_site_reason() {
     assert!(error.contains("-year"), "{error}");
 }
 
-// --- sorting, filters and reserved feeds ----------------------------------------
+// --- sorting, filters and home feeds --------------------------------------------
 
 fn catalog_params() -> CatalogParams {
     CatalogParams {
@@ -264,13 +264,19 @@ fn filter_metadata_exposes_both_uses_of_the_genre_taxonomy_and_open_ranges() {
 }
 
 #[test]
-fn reserved_feeds_return_successful_empty_pages() {
-    for result in [Component::get_latest(2), Component::get_popular(2)] {
-        let page = result.unwrap();
-        assert!(page.items.is_empty());
-        assert_eq!(page.meta.page, 2);
-        assert!(!page.meta.has_next);
-    }
+fn home_feeds_use_ongoing_by_year_and_top_rated_catalog_pages() {
+    assert_eq!(
+        catalog::latest_url(TEST_BASE, 1).unwrap(),
+        "https://old.yummyani.me/api/anime?limit=21&offset=0&sort=year&sort_forward=false&status=ongoing",
+    );
+    assert_eq!(
+        catalog::popular_url(TEST_BASE, 2).unwrap(),
+        "https://old.yummyani.me/api/anime?limit=21&offset=20&sort=rating&sort_forward=false",
+    );
+    assert_eq!(
+        Component::get_latest_title().as_deref(),
+        Some("Свежие онгоинги"),
+    );
 }
 
 const RELEASE_BODY: &str = r#"{"response":{"anime_id":15921,"title":"Военная хроника Ромелии","description":"Короткое описание выпуска.","poster":{"fullsize":"//imgproxy.yani.tv/posters/full/x.jpg","big":"//imgproxy.yani.tv/posters/big/x.webp","small":"//imgproxy.yani.tv/posters/small/x.webp","medium":"//imgproxy.yani.tv/posters/medium/x.webp"},"rating":{"average":8.41},"genres":[{"title":"Фэнтези"},{"title":"Экшен"}],"studios":[{"title":"Atra"}],"year":2026,"anime_status":{"value":1,"title":"онгоинг","alias":"ongoing"},"type":{"name":"Сериал","value":1,"shortname":"ТВ","alias":"tv"},"remote_ids":{"worldart_id":12685,"shikimori_id":59787,"myanimelist_id":59787,"kp_id":0},"other_titles":["Romelia Senki","ロメリア戦記","Воєнна хроніка Ромелії"],"episodes":{"count":12,"aired":7,"next_date":1795444200},"min_age":{"value":3,"title_long":"PG-13 (от 13 лет)"},"original":"Ранобэ"}}"#;
