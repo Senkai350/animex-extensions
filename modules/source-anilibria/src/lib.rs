@@ -10,6 +10,7 @@ wit_bindgen::generate!({
     world: "source-module-release-details-hooks-settings",
 });
 
+mod catalog;
 mod progress;
 
 use std::cmp::Ordering;
@@ -17,7 +18,7 @@ use std::collections::HashSet;
 
 use animex::module::types::{
     AiringStatus, AlternativeName, AnimePreview, CatalogPage, CatalogParams, Episode, EpisodeRef,
-    FilterField, FilterMultiselect, FilterSelect, InfoBlock, OptionPair, PageMeta, PlayerCandidate,
+    FilterField, InfoBlock, PageMeta, PlayerCandidate,
     Release, ReleaseRef, TimeSkip, TimeSkipType, TrackerData,
 };
 use anm_sdk::protocol::anilibria_hls;
@@ -29,8 +30,7 @@ const API_BASE: &str = "https://anilibria.top/api/v1";
 const SITE_BASE: &str = "https://anilibria.top";
 /// Titles per page, both for the API and for the locally paginated `popular`.
 const PAGE_SIZE: u32 = 25;
-/// AniLibria has no server-side rating sort (`f[sorting]` is ignored), so the
-/// "popular" feed is built from the first three catalog pages (ADR-8).
+/// The standalone "popular" feed ranks titles from the first three catalog pages (ADR-8).
 const POPULAR_SOURCE_PAGES: u32 = 3;
 
 // ---------------------------------------------------------------------------
@@ -221,93 +221,28 @@ struct Component;
 impl exports::animex::module::filter_ui_api::Guest for Component {
     fn get_filter_ui(
     ) -> Result<Vec<exports::animex::module::filter_ui_api::FilterPresentation>, String> {
-        use exports::animex::module::filter_ui_api::{ChoicePresentation, FilterPresentation};
-        Ok(vec![
-            FilterPresentation {
-                id: "genre".into(),
-                presentation: ChoicePresentation::Dropdown,
-            },
-            FilterPresentation {
-                id: "type".into(),
-                presentation: ChoicePresentation::RadioSelect,
-            },
-            FilterPresentation {
-                id: "season".into(),
-                presentation: ChoicePresentation::RadioSelect,
-            },
-        ])
+        Ok(catalog::filter_ui())
     }
 }
 
 impl exports::animex::module::catalog_sorting_api::Guest for Component {
     fn get_sorting(
     ) -> Result<Option<exports::animex::module::catalog_sorting_api::SortingConfig>, String> {
-        // The current AniLibria catalog endpoint ignores sorting parameters.
-        Ok(None)
+        Ok(Some(catalog::sorting()))
     }
 }
 
 impl Guest for Component {
     fn get_filters() -> Result<Vec<FilterField>, String> {
-        let url = format!("{API_BASE}/anime/genres");
-        let genres: Vec<RawGenre> = anm_sdk::get_json(&url)?;
-
-        let genre_options: Vec<OptionPair> = genres
-            .iter()
-            .filter_map(|genre| {
-                let value = genre.id.as_ref()?.as_string();
-                let label = genre.name.as_deref()?.trim();
-                if label.is_empty() {
-                    None
-                } else {
-                    Some(OptionPair {
-                        value,
-                        label: label.to_string(),
-                    })
-                }
-            })
-            .collect();
-
-        Ok(vec![
-            FilterField::Multiselect(FilterMultiselect {
-                id: "genre".to_string(),
-                label: "Жанры".to_string(),
-                options: genre_options,
-                default: Vec::new(),
-            }),
-            FilterField::Select(FilterSelect {
-                id: "type".to_string(),
-                label: "Тип".to_string(),
-                options: labeled_options(&[
-                    ("TV", "ТВ-сериал"),
-                    ("Movie", "Фильм"),
-                    ("OVA", "OVA"),
-                    ("ONA", "ONA"),
-                    ("Special", "Спешл"),
-                ]),
-                default: None,
-            }),
-            FilterField::Select(FilterSelect {
-                id: "season".to_string(),
-                label: "Сезон".to_string(),
-                options: labeled_options(&[
-                    ("winter", "Зима"),
-                    ("spring", "Весна"),
-                    ("summer", "Лето"),
-                    ("autumn", "Осень"),
-                ]),
-                default: None,
-            }),
-        ])
+        catalog::filters()
     }
 
     fn get_catalog(params: CatalogParams) -> Result<CatalogPage, String> {
-        let search = effective_search(None, &params);
-        fetch_catalog(params.page, search, &params.filters)
+        fetch_catalog(None, &params)
     }
 
     fn get_latest(page: u32) -> Result<CatalogPage, String> {
-        fetch_catalog(page, None, &[])
+        fetch_catalog(None, &unfiltered_catalog(page))
     }
 
     fn get_popular(page: u32) -> Result<CatalogPage, String> {
@@ -316,7 +251,7 @@ impl Guest for Component {
         let mut items: Vec<AnimePreview> = Vec::new();
 
         for api_page in 1..=POPULAR_SOURCE_PAGES {
-            let url = build_catalog_url(api_page, None, &[])?;
+            let url = catalog::url(None, &unfiltered_catalog(api_page))?;
             let response: CatalogResponse = anm_sdk::get_json(&url)?;
             for raw in &response.data {
                 if let Some(preview) = map_preview(raw) {
@@ -357,8 +292,7 @@ impl Guest for Component {
     }
 
     fn search(query: String, params: CatalogParams) -> Result<CatalogPage, String> {
-        let search = effective_search(Some(query.as_str()), &params);
-        fetch_catalog(params.page, search, &params.filters)
+        fetch_catalog(Some(&query), &params)
     }
 
     fn get_release(release: ReleaseRef) -> Result<Release, String> {
@@ -454,51 +388,6 @@ export!(Component);
 // Request building.
 // ---------------------------------------------------------------------------
 
-fn build_catalog_url(
-    page: u32,
-    search: Option<&str>,
-    filters: &[(String, String)],
-) -> Result<String, String> {
-    let mut url = Url::parse(&format!("{API_BASE}/anime/catalog/releases"))
-        .map_err(|e| format!("build catalog url: {e}"))?;
-    {
-        let mut query = url.query_pairs_mut();
-        query.append_pair("limit", &PAGE_SIZE.to_string());
-        query.append_pair("page", &page.max(1).to_string());
-
-        if let Some(term) = search {
-            let term = term.trim();
-            if !term.is_empty() {
-                query.append_pair("f[search]", term);
-            }
-        }
-
-        for (key, value) in filters {
-            let value = value.trim();
-            if value.is_empty() {
-                continue;
-            }
-            match key.as_str() {
-                // Multiselect values arrive as separate tuples; the API accepts
-                // repeated `f[genres]` parameters.
-                "genre" | "genres" => {
-                    query.append_pair("f[genres]", value);
-                }
-                "type" | "types" => {
-                    query.append_pair("f[types]", value);
-                }
-                "season" | "seasons" => {
-                    query.append_pair("f[seasons]", value);
-                }
-                // The free-text filter is handled through `effective_search`.
-                "q" | "search" => {}
-                _ => {}
-            }
-        }
-    }
-    Ok(url.to_string())
-}
-
 fn release_url(id: &str) -> Result<String, String> {
     let mut url = Url::parse(&format!("{API_BASE}/anime/releases"))
         .map_err(|e| format!("build release url: {e}"))?;
@@ -508,39 +397,21 @@ fn release_url(id: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
-/// Search term precedence: explicit argument → `CatalogParams.search` →
-/// `q` filter. An empty explicit term falls through to the catalog.
-fn effective_search<'a>(explicit: Option<&'a str>, params: &'a CatalogParams) -> Option<&'a str> {
-    let explicit = explicit.map(str::trim).filter(|term| !term.is_empty());
-    explicit
-        .or_else(|| {
-            params
-                .search
-                .as_deref()
-                .map(str::trim)
-                .filter(|term| !term.is_empty())
-        })
-        .or_else(|| {
-            params
-                .filters
-                .iter()
-                .find(|(key, _)| key == "q" || key == "search")
-                .map(|(_, value)| value.trim())
-                .filter(|term| !term.is_empty())
-        })
-}
-
 // ---------------------------------------------------------------------------
 // Catalog mapping.
 // ---------------------------------------------------------------------------
 
-fn fetch_catalog(
-    page: u32,
-    search: Option<&str>,
-    filters: &[(String, String)],
-) -> Result<CatalogPage, String> {
-    let page = page.max(1);
-    let url = build_catalog_url(page, search, filters)?;
+fn unfiltered_catalog(page: u32) -> CatalogParams {
+    CatalogParams {
+        page,
+        search: None,
+        sort: None,
+        filters: Vec::new(),
+    }
+}
+
+fn fetch_catalog(query: Option<&str>, params: &CatalogParams) -> Result<CatalogPage, String> {
+    let url = catalog::url(query, params)?;
     let response: CatalogResponse = anm_sdk::get_json(&url)?;
 
     let items: Vec<AnimePreview> = response.data.iter().filter_map(map_preview).collect();
@@ -548,7 +419,7 @@ fn fetch_catalog(
         .meta
         .as_ref()
         .and_then(|meta| meta.pagination.as_ref());
-    let meta = page_meta(page, pagination);
+    let meta = page_meta(params.page.max(1), pagination);
 
     Ok(CatalogPage { items, meta })
 }
@@ -1232,16 +1103,6 @@ fn range_values(raw: Option<&RawTimeRange>) -> Option<(f32, f32)> {
 // ---------------------------------------------------------------------------
 // Small helpers.
 // ---------------------------------------------------------------------------
-
-fn labeled_options(pairs: &[(&str, &str)]) -> Vec<OptionPair> {
-    pairs
-        .iter()
-        .map(|(value, label)| OptionPair {
-            value: (*value).to_string(),
-            label: (*label).to_string(),
-        })
-        .collect()
-}
 
 fn first_non_empty<'a>(values: [Option<&'a str>; 3]) -> Option<&'a str> {
     values
