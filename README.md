@@ -2,9 +2,12 @@
 
 Репозиторий: https://github.com/Senkai350/animex-extensions
 
-URL для подключения в AniMex (VPS): **https://senkai.fun/extensions/repo.json**
+Основной URL каталога для подключения в AniMex:
+**https://github.com/Senkai350/animex-extensions/releases/latest/download/repo.json**
 
-GitHub Pages (только ручной запасной workflow): **https://senkai350.github.io/animex-extensions/repo.json**
+Каталог публикуется как asset последнего GitHub Release. GitHub Pages сейчас не
+используется: старый адрес `senkai350.github.io/animex-extensions/repo.json`
+может возвращать 404, поэтому добавлять его в AniMex не следует.
 
 Публичный ключ и его SHA-256: [repository-key.json](repository-key.json).
 SDK: https://github.com/Senkai350/animex-sdk
@@ -50,16 +53,16 @@ pwsh -NoProfile -File scripts/release.ps1 -Publish
 в новую папку `dist-releases/` и публикует готовые assets через draft → Latest.
 Повышайте `version` в `module.json` при изменении плагина.
 
-После первого выпуска можно подключать плагины **напрямую из GitHub**:
+Подключайте каталог в AniMex через **Модули → Каталог и репозитории** по адресу:
 
 **https://github.com/Senkai350/animex-extensions/releases/latest/download/repo.json**
 
-Публичный репозиторий позволяет приложению скачивать пакеты без авторизации.
-Адрес каталога постоянный; адреса пакетов закреплены за конкретным выпуском.
+Репозиторий публичный, поэтому AniMex может скачивать каталог и пакеты без
+авторизации. URL каталога постоянный; ссылки на пакеты закреплены за конкретным
+выпуском. При добавлении сверяйте отпечаток ключа с `repository-key.json`.
 
-VPS может зеркалировать те же готовые пакеты каждые две минуты, без сборки.
-Для этого один раз замените старый Actions-based sync-скрипт на версию,
-читающую GitHub Releases. Оба каталога используют прежний публичный ключ.
+VPS-зеркало — дополнительный адрес и зависит от доступности сервера. Если оно
+недоступно, используйте GitHub Release выше.
 
 Подробности: [локальный выпуск](docs/releasing.md),
 [проверка и установка зеркала VPS](deploy/README.md).
