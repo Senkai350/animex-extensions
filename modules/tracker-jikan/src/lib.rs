@@ -40,11 +40,18 @@ mod parse;
 
 use model::EntryRef;
 
+// Some cast pages contain megabytes of dubbed cast listings. Fall back to the
+// cast and staff on the detail page before an oversized DOM can exhaust fuel.
+const MAX_CAST_HTML_BYTES: usize = 1024 * 1024;
+
 struct Component;
 
 fn fetch_document(cache_key: &str, path: &str, ttl_ms: u64) -> Result<dom_query::Document, String> {
     let body = http::get_page(cache_key, path, ttl_ms)?;
     let body = html::trim_for(path, &body);
+    if path.ends_with("/_/characters") && body.len() > MAX_CAST_HTML_BYTES {
+        return Err("MyAnimeList: characters page exceeds the parser size limit".into());
+    }
     http::cache_trimmed_body(cache_key, body);
     let document = html::document(body);
     Ok(document)

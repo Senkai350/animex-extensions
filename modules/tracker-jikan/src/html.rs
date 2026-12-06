@@ -59,33 +59,30 @@ fn find_ci(haystack: &str, needle: &str, start: usize) -> Option<usize> {
 }
 
 fn strip_heavy_nodes(input: &str) -> String {
+    const MARKERS: [(&str, &str); 4] = [
+        ("<!--", "-->"),
+        ("<script", "</script"),
+        ("<style", "</style"),
+        ("<noscript", "</noscript"),
+    ];
     let mut output = String::with_capacity(input.len());
+    let mut visible_start = 0;
     let mut cursor = 0;
-    while cursor < input.len() {
-        let script = find_ci(input, "<script", cursor);
-        let style = find_ci(input, "<style", cursor);
-        let noscript = find_ci(input, "<noscript", cursor);
-        let comment = find_ci(input, "<!--", cursor);
-        let next = [script, style, noscript, comment]
-            .into_iter()
-            .flatten()
-            .min();
-        let Some(start) = next else {
-            output.push_str(&input[cursor..]);
-            break;
+    // Visit each opening '<' once. Searching the remaining page for every
+    // marker repeats work on cast lists with an ad comment between rows.
+    while let Some(offset) = input[cursor..].find('<') {
+        let start = cursor + offset;
+        let tail = input[start..].as_bytes();
+        let Some((opening, closing)) = MARKERS.into_iter().find(|(opening, _)| {
+            tail.get(..opening.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(opening.as_bytes()))
+        }) else {
+            cursor = start + 1;
+            continue;
         };
-        output.push_str(&input[cursor..start]);
-        let (opening, closing) = if comment == Some(start) {
-            ("<!--", "-->")
-        } else if script == Some(start) {
-            ("<script", "</script")
-        } else if style == Some(start) {
-            ("<style", "</style")
-        } else {
-            ("<noscript", "</noscript")
-        };
+        output.push_str(&input[visible_start..start]);
         let after_open = start + opening.len();
-        let end = if closing == "-->" {
+        cursor = if closing == "-->" {
             find_ci(input, closing, after_open)
                 .map(|end| end + closing.len())
                 .unwrap_or(input.len())
@@ -94,8 +91,9 @@ fn strip_heavy_nodes(input: &str) -> String {
                 .and_then(|end| input[end..].find('>').map(|offset| end + offset + 1))
                 .unwrap_or(input.len())
         };
-        cursor = end;
+        visible_start = cursor;
     }
+    output.push_str(&input[visible_start..]);
     output
 }
 
@@ -474,14 +472,14 @@ mod tests {
 
     #[test]
     fn heavy_scripts_and_comments_are_stripped_before_html5ever() {
-        let body = r#"<html><head><script>bad()</script><style>.x{}</style></head>
-        <body><!-- advertisement --><p>visible</p><noscript>hidden</noscript></body></html>"#;
-        let stripped = strip_heavy_nodes(body);
-        assert!(!stripped.contains("bad()"));
-        assert!(!stripped.contains(".x{}"));
-        assert!(!stripped.contains("advertisement"));
-        assert!(!stripped.contains("hidden"));
-        assert!(stripped.contains("visible"));
+        let rows = "<!-- advertisement --><p>Персонаж</p>".repeat(2_000);
+        let body = format!(
+            "<html><head><SCRIPT>bad()</sCrIpT><style>.x{{}}</style></head><body>{rows}<noscript>hidden</noscript></body></html>"
+        );
+        assert_eq!(
+            strip_heavy_nodes(&body),
+            format!("<html><head></head><body>{}</body></html>", "<p>Персонаж</p>".repeat(2_000)),
+        );
     }
 
     #[test]

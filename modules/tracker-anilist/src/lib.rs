@@ -72,10 +72,6 @@ query Media($id: Int!, $useAniList: Boolean!, $useMal: Boolean!) {
     staff(sort: [RELEVANCE, FAVOURITES_DESC], page: 1, perPage: 25) {
       edges { role node { id name { full native alternative } image { large medium } } }
     }
-    airingSchedule(page: 1, perPage: 50) {
-      nodes { id airingAt timeUntilAiring episode mediaId }
-      pageInfo { currentPage lastPage hasNextPage total }
-    }
     recommendations(sort: RATING_DESC, page: 1, perPage: 25) {
       nodes { rating mediaRecommendation {
         id idMal type format status(version: 2)
@@ -115,10 +111,6 @@ query Media($id: Int!, $useAniList: Boolean!, $useMal: Boolean!) {
     staff(sort: [RELEVANCE, FAVOURITES_DESC], page: 1, perPage: 25) {
       edges { role node { id name { full native alternative } image { large medium } } }
     }
-    airingSchedule(page: 1, perPage: 50) {
-      nodes { id airingAt timeUntilAiring episode mediaId }
-      pageInfo { currentPage lastPage hasNextPage total }
-    }
     recommendations(sort: RATING_DESC, page: 1, perPage: 25) {
       nodes { rating mediaRecommendation {
         id idMal type format status(version: 2)
@@ -131,6 +123,21 @@ query Media($id: Int!, $useAniList: Boolean!, $useMal: Boolean!) {
   }
 }
 "#;
+
+const EPISODES_QUERY: &str = r#"
+query Episodes($id: Int!, $useAniList: Boolean!, $useMal: Boolean!, $page: Int!, $perPage: Int!) {
+  byId: Media(id: $id, type: ANIME) @include(if: $useAniList) { ...EpisodesPage }
+  byMal: Media(idMal: $id, type: ANIME) @include(if: $useMal) { ...EpisodesPage }
+}
+fragment EpisodesPage on Media {
+    airingSchedule(page: $page, perPage: $perPage) {
+      nodes { id airingAt episode mediaId }
+      pageInfo { currentPage perPage lastPage hasNextPage total }
+    }
+}
+"#;
+
+const EPISODES_PER_PAGE: u32 = 25;
 
 #[derive(Debug, Deserialize)]
 struct Envelope<T> { data: Option<T>, errors: Option<Vec<ApiError>> }
@@ -165,7 +172,7 @@ struct MediaNode {
     weighted_score: Option<i32>, mean_score: Option<i32>, popularity: Option<i32>, cover_image: Option<Cover>,
     banner_image: Option<String>, trailer: Option<Trailer>, next_airing_episode: Option<Airing>, studios: Option<Connection<Studio>>,
     tags: Vec<Tag>, site_url: Option<String>, relations: Option<RelationConnection>, characters: Option<CharacterConnection>,
-    staff: Option<StaffConnection>, airing_schedule: Option<AiringConnection>, recommendations: Option<RecommendationConnection>,
+    staff: Option<StaffConnection>, recommendations: Option<RecommendationConnection>,
     stats: Option<Stats>,
 }
 #[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct TitleNode { romaji: Option<String>, english: Option<String>, native: Option<String>, user_preferred: Option<String> }
@@ -186,8 +193,51 @@ struct MediaNode {
 #[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct StaffNode { id: i64, name: NameNode, image: Option<ImageNode> }
 #[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct NameNode { full: Option<String>, native: Option<String>, alternative: Vec<String> }
 #[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct ImageNode { large: Option<String>, medium: Option<String> }
-#[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct AiringConnection { nodes: Vec<Airing>, page_info: PageInfo }
-#[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct PageInfo { current_page: u32, last_page: u32, has_next_page: bool, total: u32 }
+#[derive(Deserialize)]
+struct EpisodeResponse {
+    #[serde(rename = "byId")]
+    by_id: Option<EpisodeMedia>,
+    #[serde(rename = "byMal")]
+    by_mal: Option<EpisodeMedia>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodeMedia {
+    airing_schedule: Option<AiringConnection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiringConnection {
+    nodes: Vec<Airing>,
+    page_info: EpisodePageInfo,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodePageInfo {
+    current_page: u32,
+    per_page: u32,
+    last_page: Option<u32>,
+    has_next_page: bool,
+    total: Option<u32>,
+}
+
+impl From<AiringConnection> for TrackerEpisodePage {
+    fn from(schedule: AiringConnection) -> Self {
+        Self {
+            items: schedule.nodes.into_iter().map(episode).collect(),
+            meta: animex::module::types::PageMeta {
+                page: schedule.page_info.current_page,
+                per_page: schedule.page_info.per_page,
+                total: schedule.page_info.total,
+                total_pages: schedule.page_info.last_page,
+                has_next: schedule.page_info.has_next_page,
+            },
+        }
+    }
+}
 #[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct RecommendationConnection { nodes: Vec<Recommendation> }
 #[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct Recommendation { rating: Option<i32>, media_recommendation: Option<MediaNode> }
 #[derive(Debug, Default, Deserialize, Clone)] #[serde(default, rename_all = "camelCase")] struct Stats { score_distribution: Vec<Distribution>, status_distribution: Vec<StatusDistribution> }
@@ -392,11 +442,47 @@ impl exports::animex::module::similar_titles_api::Guest for Component {
     }
 }
 impl exports::animex::module::statistics_api::Guest for Component { fn get_statistics(release: ReleaseRef) -> Result<TitleStatistics, String> { Ok(statistics(&fetch(&release.id)?)) } }
-impl exports::animex::module::tracker_episodes_api::Guest for Component { fn get_episodes(id: String, page: u32) -> Result<TrackerEpisodePage, String> { let media = fetch(&id)?; let schedule = media.airing_schedule.ok_or_else(|| "AniList: airing schedule unavailable".to_string())?; Ok(TrackerEpisodePage { items: schedule.nodes.into_iter().map(episode).collect(), meta: animex::module::types::PageMeta { page: page.max(1), per_page: 50, total: Some(schedule.page_info.total), total_pages: Some(schedule.page_info.last_page), has_next: schedule.page_info.has_next_page } }) } }
+impl exports::animex::module::tracker_episodes_api::Guest for Component {
+    fn get_episodes(raw: String, page: u32) -> Result<TrackerEpisodePage, String> {
+        let (id, is_mal) = match valid_id(&raw)? {
+            LookupId::AniList(id) => (id, false),
+            LookupId::Mal(id) => (id, true),
+        };
+        let response: EpisodeResponse = gql(EPISODES_QUERY, serde_json::json!({
+            "id": id,
+            "useAniList": !is_mal,
+            "useMal": is_mal,
+            "page": page.max(1),
+            "perPage": EPISODES_PER_PAGE,
+        }))?;
+        let media = if is_mal { response.by_mal } else { response.by_id };
+        media.ok_or_else(|| format!("AniList: anime '{raw}' not found"))?
+            .airing_schedule
+            .map(Into::into)
+            .ok_or_else(|| "AniList: airing schedule unavailable".to_string())
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returns_the_page_and_page_size_reported_by_anilist() {
+        let response: EpisodeResponse = serde_json::from_value(serde_json::json!({
+            "byMal": { "airingSchedule": {
+                "nodes": [{ "id": 26, "airingAt": 1700000000, "episode": 26, "mediaId": 21 }],
+                "pageInfo": { "currentPage": 2, "perPage": 25, "hasNextPage": true, "lastPage": null, "total": null }
+            } }
+        })).unwrap();
+        let result = TrackerEpisodePage::from(response.by_mal.unwrap().airing_schedule.unwrap());
+        assert_eq!(result.items[0].number, 26.0);
+        assert_eq!(result.meta.page, 2);
+        assert_eq!(result.meta.per_page, 25);
+        assert_eq!(result.meta.total, None);
+        assert_eq!(result.meta.total_pages, None);
+        assert!(result.meta.has_next);
+    }
 
     #[test]
     fn normalizes_all_anilist_score_buckets_and_preserves_votes() {

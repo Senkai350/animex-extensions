@@ -2,14 +2,14 @@
   "id": "org.myanimelist.tracker",
   "kind": "tracker",
   "name": "MyAnimeList",
-  "version": "2.1.6",
+  "version": "2.1.7",
   "api_version": 3,
   "author": {
     "name": "AniMex community",
     "contact": "https://github.com/Senkai350/animex",
     "public_key": "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
   },
-  "released_at": "2026-11-01T00:00:00Z",
+  "released_at": "2026-12-06T00:00:00Z",
   "entry": "module.wasm",
   "permissions": {
     "network": [
