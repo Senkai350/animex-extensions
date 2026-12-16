@@ -1,7 +1,7 @@
 //! First-party source module: AniLibria (`org.anilibria.source`).
 //!
 //! Implements the WIT `source-api` interface on top of the public
-//! `https://anilibria.top/api/v1` HTTP API. All network access goes through
+//! `https://aniliberty.top/api/v1` HTTP API. All network access goes through
 //! `anm_sdk`, so the host enforces the domain allowlist and the default
 //! User-Agent.
 
@@ -26,8 +26,8 @@ use exports::animex::module::source_api::Guest;
 use serde::Deserialize;
 use url::Url;
 
-const API_BASE: &str = "https://anilibria.top/api/v1";
-const SITE_BASE: &str = "https://anilibria.top";
+const API_BASE: &str = "https://aniliberty.top/api/v1";
+const SITE_BASE: &str = "https://aniliberty.top";
 /// Titles per page, both for the API and for the locally paginated `popular`.
 const PAGE_SIZE: u32 = 25;
 /// The standalone "popular" feed ranks titles from the first three catalog pages (ADR-8).
